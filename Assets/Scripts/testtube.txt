@@ -1,0 +1,94 @@
+using UnityEngine;
+
+public class TestTubeController : MonoBehaviour
+{
+    [Header("Motion Settings")]
+    public float tiltAngle = 90f;
+    public float rotateSpeed = 2f;
+
+    [Header("Texture Scale Settings")]
+    public float targetTextureScale = 0.8f;
+
+    [Header("Pouring Logic")]
+    [Range(0f, 1f)] public float thresholdFull = 0.2f;
+    [Range(0f, 1f)] public float thresholdEmpty = 0.9f;
+
+    [Header("Liquid Settings")]
+    // ĐÃ THÊM: Định nghĩa rõ ràng đâu là đáy, đâu là đỉnh
+    public float minFillAmount = -1.3f; // Mức cạn sạch
+    public float maxFillAmount = 0.43f;  // Mức đầy tràn (Hãy kiểm tra trong Shader xem số mấy là đầy)
+
+    public float basePourRate = 0.5f;
+    public float tiltAcceleration = 3.0f;
+
+    private Material tubeMaterial;
+    private float currentFill;
+    // Không dùng startFillAmount nữa vì đã có maxFillAmount
+
+    private float originalTextureScale;
+    private Quaternion originalRotation;
+    private bool isPouring = false;
+
+    void Start()
+    {
+        tubeMaterial = GetComponent<SpriteRenderer>().material;
+        originalRotation = transform.rotation;
+
+        // Lấy mức nước hiện tại đang có trong bình
+        currentFill = tubeMaterial.GetFloat("_FillAmount");
+
+        // Lấy Scale gốc
+        if (tubeMaterial.HasProperty("_Scale"))
+        {
+            originalTextureScale = tubeMaterial.GetFloat("_Scale");
+        }
+    }
+
+    void Update()
+    {
+        HandleRotation();
+        UpdateTextureScaleAndLiquid();
+    }
+
+    private void OnMouseDown() => isPouring = true;
+    private void OnMouseUp() => isPouring = false;
+
+    void HandleRotation()
+    {
+        Quaternion targetRot;
+        if (isPouring) targetRot = Quaternion.Euler(0, 0, tiltAngle);
+        else targetRot = originalRotation;
+
+        transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, Time.deltaTime * rotateSpeed);
+    }
+
+    void UpdateTextureScaleAndLiquid()
+    {
+        float currentAngle = Quaternion.Angle(transform.rotation, originalRotation);
+        float tiltProgress = Mathf.Clamp01(currentAngle / Mathf.Abs(tiltAngle));
+
+        // --- SCALE ---
+        float currentTextureScale = Mathf.Lerp(originalTextureScale, targetTextureScale, tiltProgress);
+        tubeMaterial.SetFloat("_Scale", currentTextureScale);
+
+        // --- LOGIC ĐỔ NƯỚC MỚI ---
+
+        // 1. Tính phần trăm nước dựa trên Min và Max thủ công
+        // Nếu currentFill = maxFillAmount -> Ratio = 1
+        // Nếu currentFill = minFillAmount -> Ratio = 0
+        float liquidRatio = Mathf.InverseLerp(minFillAmount, maxFillAmount, currentFill);
+
+        // 2. Tính ngưỡng đổ dựa trên phần trăm nước thực tế này
+        float currentThreshold = Mathf.Lerp(thresholdEmpty, thresholdFull, liquidRatio);
+
+        if (tiltProgress >= currentThreshold)
+        {
+            float excessTiltIntensity = Mathf.InverseLerp(currentThreshold, 1.0f, tiltProgress);
+            float dynamicPourSpeed = basePourRate + (excessTiltIntensity * tiltAcceleration);
+
+            // Giảm dần về minFillAmount
+            currentFill = Mathf.MoveTowards(currentFill, minFillAmount, Time.deltaTime * dynamicPourSpeed);
+            tubeMaterial.SetFloat("_FillAmount", currentFill);
+        }
+    }
+}
